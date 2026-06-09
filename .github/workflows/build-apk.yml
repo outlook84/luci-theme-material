@@ -10,7 +10,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-material-apk-${{ github.workflow }}
@@ -24,20 +24,51 @@ jobs:
     env:
       SDK_ARCH: x86_64-25.12.0
       LUCI_REF: ${{ github.event.inputs.luci_ref || 'dev' }}
+      OPENWRT_VERSION: 25.12.0
 
     steps:
+      - name: Resolve LuCI commit and check release
+        id: release_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          luci_commit="$(git ls-remote https://github.com/outlook84/luci.git "refs/heads/$LUCI_REF" | awk '{print $1}')"
+          if [ -z "$luci_commit" ]; then
+            luci_commit="$(git ls-remote https://github.com/outlook84/luci.git "refs/tags/$LUCI_REF" | awk '{print $1}')"
+          fi
+          if [ -z "$luci_commit" ]; then
+            luci_commit="$LUCI_REF"
+          fi
+          luci_short_commit="${luci_commit:0:7}"
+          release_tag="$luci_short_commit"
+          echo "luci_commit=$luci_commit" >> "$GITHUB_OUTPUT"
+          echo "luci_short_commit=$luci_short_commit" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
+          echo "Resolved outlook84/luci $LUCI_REF to $luci_commit."
+          if gh release view "$release_tag" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release $release_tag already exists. Nothing to build."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout workflow repository
+        if: steps.release_check.outputs.exists != 'true'
         uses: actions/checkout@v6
 
       - name: Checkout outlook84/luci
+        if: steps.release_check.outputs.exists != 'true'
         uses: actions/checkout@v6
         with:
           repository: outlook84/luci
-          ref: ${{ env.LUCI_REF }}
+          ref: ${{ steps.release_check.outputs.luci_commit }}
           path: luci
           fetch-depth: 1
 
       - name: Build luci-theme-material
+        if: steps.release_check.outputs.exists != 'true'
         uses: openwrt/gh-action-sdk@main
         env:
           ARCH: ${{ env.SDK_ARCH }}
@@ -48,6 +79,7 @@ jobs:
           V: sc
 
       - name: Collect APK files
+        if: steps.release_check.outputs.exists != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -55,8 +87,22 @@ jobs:
           find bin -type f -name 'luci-theme-material*.apk' -print -exec cp -v '{}' artifacts/ ';'
 
       - name: Upload APK artifact
+        if: steps.release_check.outputs.exists != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: luci-theme-material-${{ env.LUCI_REF }}-openwrt-25.12.0
+          name: luci-theme-material-${{ steps.release_check.outputs.release_tag }}-openwrt-${{ env.OPENWRT_VERSION }}
           path: artifacts/*.apk
           if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: steps.release_check.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LUCI_COMMIT: ${{ steps.release_check.outputs.luci_commit }}
+          RELEASE_TAG: ${{ steps.release_check.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" artifacts/*.apk \
+            --title "luci-theme-material $RELEASE_TAG" \
+            --notes "Built from outlook84/luci commit $LUCI_COMMIT with OpenWrt $OPENWRT_VERSION SDK."
