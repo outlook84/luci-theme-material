@@ -1,0 +1,62 @@
+name: Build luci-theme-material APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      luci_ref:
+        description: outlook84/luci branch, tag, or commit
+        required: true
+        default: dev
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-material-apk-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+
+    env:
+      SDK_ARCH: x86_64-25.12.0
+      LUCI_REF: ${{ github.event.inputs.luci_ref || 'dev' }}
+
+    steps:
+      - name: Checkout workflow repository
+        uses: actions/checkout@v6
+
+      - name: Checkout outlook84/luci
+        uses: actions/checkout@v6
+        with:
+          repository: outlook84/luci
+          ref: ${{ env.LUCI_REF }}
+          path: luci
+          fetch-depth: 1
+
+      - name: Build luci-theme-material
+        uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: ${{ env.SDK_ARCH }}
+          FEEDNAME: outlook_luci
+          FEED_DIR: ${{ github.workspace }}/luci
+          PACKAGES: luci-theme-material
+          INDEX: 1
+          V: sc
+
+      - name: Collect APK files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          find bin -type f -name 'luci-theme-material*.apk' -print -exec cp -v '{}' artifacts/ ';'
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: luci-theme-material-${{ env.LUCI_REF }}-openwrt-25.12.0
+          path: artifacts/*.apk
+          if-no-files-found: error
