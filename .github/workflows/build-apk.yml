@@ -31,6 +31,7 @@ jobs:
         id: release_check
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
@@ -98,6 +99,7 @@ jobs:
         if: steps.release_check.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           LUCI_COMMIT: ${{ steps.release_check.outputs.luci_commit }}
           RELEASE_TAG: ${{ steps.release_check.outputs.release_tag }}
         shell: bash
